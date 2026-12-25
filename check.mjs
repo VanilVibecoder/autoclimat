@@ -2,11 +2,12 @@ import {chromium} from 'playwright'
 import {preview, createServer} from 'vite'
 import assert from 'node:assert/strict'
 const browser=await chromium.launch({channel:'msedge'})
-async function run(prod, test){
+async function run(prod, width, test){
   const server=prod?await preview({base:'./',preview:{host:'127.0.0.1',port:0}}):await createServer()
   if(!prod) await server.listen()
   try{
-    const page=await browser.newPage()
+    const mobile=width<400
+    const page=await browser.newPage({viewport:{width,height:820},isMobile:mobile,hasTouch:mobile})
     const errors=[]
     page.setDefaultTimeout(2500)
     page.on('pageerror',error=>errors.push(error))
@@ -17,10 +18,9 @@ async function run(prod, test){
   }finally{await server.close()}
 }
 try{
-  for(const width of [1366,375,320]) await run(true,async page=>{
-    await page.setViewportSize({width,height:820})
+  for(const width of [1366,930,393,375,320]) await run(true,width,async page=>{
     const link=text=>page.getByText(text,{exact:true}).filter({visible:true})
-    const click=async text=>link(text).click()
+    const click=async text=>width<400?link(text).tap():link(text).click()
     const field=name=>page.locator('form [name="'+name+'"]')
     const fill=async values=>{for(const [k,v] of Object.entries(values))await field(k).fill(v)}
     const count=async n=>await page.waitForFunction(n=>document.querySelectorAll('.line').length===n,n)
@@ -31,6 +31,13 @@ try{
     }
     await count(7)
     await fit()
+    assert.ok(await page.getByLabel('Поиск').evaluate(el=>{
+      const context=document.createElement('canvas').getContext('2d')
+      context.font=getComputedStyle(el).font
+      const style=getComputedStyle(el)
+      const available=el.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)
+      return context.measureText(el.placeholder).width<=available
+    }))
     assert.equal(await page.locator('.line .t0').count(),2)
     assert.equal(await page.locator('.line .t1').count(),5)
     await page.locator('.line').filter({hasText:'Закончилась'}).waitFor()
@@ -76,7 +83,10 @@ try{
     await click('＋ Создать паспорт')
     await page.getByLabel('Выбрать владельца').selectOption({label:'Иван Тестов'})
     await page.getByLabel('Выбрать автомобиль').selectOption({label:'ГАЗ Соболь · Тест 55'})
-    await fill({...values,serial:'unique2'})
+    await fill({...values,serial:' UNIQUE1 ',brand:' carrier ',next0:'2099-03-01',description:'Вторая установка'})
+    await click('Сохранить паспорт')
+    await link('Такой серийный номер уже есть у этой марки').waitFor()
+    await fill({serial:'unique2'})
     await click('Сохранить паспорт')
     await click('Редактировать паспорт')
     await fill({plate:'Новый 55'})
@@ -134,6 +144,7 @@ try{
     await link('1 февр. 2098').waitFor()
     await link('Просрочено').waitFor()
     await page.goBack()
+    await fill({notes:'Черновик заметки'})
     await click('Добавить работу')
     await page.getByLabel('Вид работ').selectOption('Ремонт')
     await fill({description:'Ремонт блока'})
@@ -146,9 +157,14 @@ try{
     })
     await click('Сохранить работу')
     await page.getByText(/Ошибка хранения/).waitFor()
+    assert.ok(await page.getByText(/Ошибка хранения/).evaluate(el=>{
+      const rect=el.getBoundingClientRect()
+      return rect.top>=0 && rect.bottom<=innerHeight
+    }))
     assert.equal(await field('description').inputValue(),'Ремонт блока')
     await click('Сохранить работу')
     await link('Ремонт блока').waitFor()
+    assert.equal(await field('notes').inputValue(),'Черновик заметки')
     await page.getByText(/Работа сохранена/).waitFor()
     assert.equal(await link('Ремонт блока').count(),1)
     await link('Просрочено').waitFor()
@@ -162,6 +178,7 @@ try{
     await fill({description:'Проверка',next})
     await click('Сохранить работу')
     await link('Позже').waitFor()
+    assert.equal(await field('notes').inputValue(),'Позвонить после обеда')
     assert.equal(await field('visit').count(),0)
     await link('Исправить запись').first().click()
     assert.equal(await field('next').inputValue(),next)
@@ -184,6 +201,7 @@ try{
     await link('Ремонт блока').waitFor()
     assert.doesNotMatch(await page.locator('main').innerText(),/000 111|Позвонить|Нужно связаться|Согласованный визит/)
     await click('Связаться с сервисом')
+    assert.ok(await page.getByLabel('Текст сообщения').evaluate(el=>el.scrollHeight<=el.clientHeight))
     await click('Скопировать')
     await link('Скопировано').waitFor()
     assert.match(await page.evaluate(()=>navigator.clipboard.readText()),/V-300.*А 412 МК 77/)

@@ -68,7 +68,12 @@ function Field({name,label,value,set,error,optional,kind='text'}:FieldProps){
   </label>
 }
 
-function Editor({data,row,now,commit}:{data:Data,row?:Row,now:string,commit:(data:Data,path:string)=>void}){
+function StorageError(){
+  return <p role="alert" className="late">Ошибка хранения. Проверьте доступ к данным браузера.</p>
+}
+
+function Editor({data,row,now,commit}:{data:Data,row?:Row,now:string,commit:(data:Data,path:string)=>boolean}){
+  const [failed,setFailed]=useState(false)
   const [ownerId,chooseOwner]=useState(row?.owner.id||'')
   const [carId,chooseCar]=useState(row?.car.id||'')
   const [owner,setOwner]=useState(row?.owner||{id:'',company:false,name:'',phone:'',person:''})
@@ -96,9 +101,10 @@ function Editor({data,row,now,commit}:{data:Data,row?:Row,now:string,commit:(dat
     const o={...owner,id:ownerId||crypto.randomUUID()}
     const c={...car,id:carId||crypto.randomUUID(),owner:o.id}
     const item={...updated,id:p.id||crypto.randomUUID(),car:c.id}
-    commit({owners:ownerId?data.owners.map(x=>x.id===o.id?o:x):[...data.owners,o],
+    const saved=commit({owners:ownerId?data.owners.map(x=>x.id===o.id?o:x):[...data.owners,o],
       cars:carId?data.cars.map(x=>x.id===c.id?c:x):[...data.cars,c],
       passports:row?data.passports.map(x=>x.id===item.id?item:x):[...data.passports,item]},'passport/'+item.id)
+    setFailed(!saved)
   }
   function field(name:string,label:string,value:string,set:(v:string)=>void,kind='text',optional=false){
     return <Field {...{name,label,value,set,kind,optional,error:errors[name]}}/>
@@ -146,6 +152,7 @@ function Editor({data,row,now,commit}:{data:Data,row?:Row,now:string,commit:(dat
     </section>
     {shared && <aside>Изменения владельца или автомобиля отразятся в других паспортах. {confirm && 'Подтвердите сохранение.'}</aside>}
     {!!Object.keys(errors).length && <p role="alert" className="late">Проверьте выделенные поля</p>}
+    {failed && <StorageError/>}
     <div className="actions"><button className="primary">{confirm?'Подтвердить изменения':'Сохранить паспорт'}</button><a href={back}>Отмена</a></div>
   </form>
 }
@@ -172,7 +179,7 @@ function CopyText({text}:{text:string}){
   const [message,setMessage]=useState('')
   useEffect(()=>setMessage(''),[text])
   return <article>
-    <textarea style={{width:"100%"}} aria-label="Текст сообщения" readOnly value={text} onFocus={e=>e.target.select()}/>
+    <textarea rows={7} style={{width:"100%"}} aria-label="Текст сообщения" readOnly value={text} onFocus={e=>e.target.select()}/>
     <div className="actions"><button onClick={async()=>{
       try{await navigator.clipboard.writeText(text);setMessage('Скопировано')}
       catch{setMessage('Выделите текст и скопируйте вручную')}
@@ -181,8 +188,8 @@ function CopyText({text}:{text:string}){
 }
 
 type Update=(p:Passport)=>boolean
-const pKey=(p:Passport)=>p.history.length
 function Appointment({row,now,update}:{row:Row,now:string,update:Update}){
+  const [failed,setFailed]=useState(false)
   const {p}=row
   const [status,setStatus]=useState(p.status)
   const [visit,setVisit]=useState(p.visit)
@@ -198,13 +205,16 @@ function Appointment({row,now,update}:{row:Row,now:string,update:Update}){
       e.preventDefault()
       if(booked&&!visit){setError('Укажите дату визита');return}
       setError('')
-      setSaved(update({...p,status,notes,visit:booked?visit:''}))
+      const ok=update({...p,status,notes,visit:booked?visit:''})
+      setSaved(ok)
+      setFailed(!ok)
     }}>
       <section><h2>Контакт с владельцем</h2>
         {p.visit && p.visit<now && <aside className="late">Визит пропущен. Перенесите его или выберите «Нужно связаться».</aside>}
         <label>Статус контакта<select value={status} onChange={e=>{setStatus(e.target.value);if(e.target.value!==statuses[2])setVisit('')}}>{statuses.map(s=><option key={s}>{s}</option>)}</select></label>
         {booked && <Field name="visit" label="Дата визита" kind="date" value={visit} set={setVisit} error={error}/>}
         <Field name="notes" label="Внутренние заметки" kind="area" value={notes} set={setNotes} optional/>
+        {failed && <StorageError/>}
         <button className="primary">Сохранить контакт</button>
         {saved && <span role="status" className="success">Контакт сохранён</span>}
       </section>
@@ -213,6 +223,7 @@ function Appointment({row,now,update}:{row:Row,now:string,update:Update}){
 }
 
 function WorkForm({p,now,index,update,cancel}:{p:Passport,now:string,index:number,update:Update,cancel:()=>void}){
+  const [failed,setFailed]=useState(false)
   const form=useRef<HTMLFormElement>(null)
   useEffect(()=>{
     form.current?.scrollIntoView({block:'start'})
@@ -236,6 +247,7 @@ function WorkForm({p,now,index,update,cancel}:{p:Passport,now:string,index:numbe
     setErrors(fields)
     if(Object.values(fields).some(Boolean))return
     if(update(result))cancel()
+    else setFailed(true)
   }}>
     <section><h2>{index<0?'Новая работа':'Исправление записи'}</h2>
       <label>Вид работ<select value={work.kind} onChange={e=>setWork({...work,kind:e.target.value})}>{kinds.slice(1).map(k=><option key={k}>{k}</option>)}</select></label>
@@ -244,6 +256,7 @@ function WorkForm({p,now,index,update,cancel}:{p:Passport,now:string,index:numbe
       {service && field('next','Следующее ТО','date')}
       {field('description','Описание работ','area')}
       {field('advice','Рекомендации','area',true)}
+      {failed && <StorageError/>}
       <div className="actions"><button className="primary">Сохранить работу</button><button type="button" onClick={cancel}>Отмена</button></div>
     </section>
   </form>
@@ -325,7 +338,7 @@ function App(){
       location.hash=path
       return true
     }catch{
-      setError(true)
+      if(!path)setError(true)
       return false
     }
   }
@@ -340,7 +353,7 @@ function App(){
       <button onClick={()=>{if(window.confirm('Сбросить все изменения и восстановить примеры?'))commit(examples(today()),'')}}>Сбросить демо</button>
     </div></header>
     <main>
-      {(error||!data) && <p role="alert" className="late">Ошибка хранения. Проверьте доступ к данным браузера.</p>}
+      {(error||!data) && <StorageError/>}
       {data && <List key={reset} items={items} now={now} active={!page}/>}
       {data && page && <div key={route+reset}>
         <a href="#">← В кабинет</a>
@@ -356,7 +369,7 @@ function App(){
                 history?.scrollIntoView()
               }}>ТО и ремонт ↓</button>
             </div>
-            <Appointment key={pKey(row.p)} {...{row,now,update}}/>
+            <Appointment key={row.p.history.filter(w=>w.kind===kinds[1]).length} {...{row,now,update}}/>
             <div id="work-history" tabIndex={-1}><History {...{p:row.p,now,update}}/></div></Details>:<p>Паспорт не найден</p>}
       </div>}
     </main>
